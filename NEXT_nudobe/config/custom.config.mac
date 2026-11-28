@@ -6,7 +6,7 @@
 
  # GENERATION
  /Generator/ElecPair/region ACTIVE
- /Generator/ElecPair/dist_file events_full_range.txt
+ /Generator/ElecPair/dist_file events_full_range_2.txt
  /Generator/ElecPair/randomindex false
  /Generator/ElecPair/verbosity false
 

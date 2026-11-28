@@ -51,7 +51,7 @@ pressure = args.pressure
 diffusion = args.diffusion
 event_type = args.type
 file_identify = f"{event_type}_{pressure}_{diffusion}"
-
+pressure = int(pressure)
 print("Pressure:", pressure, "bar")
 print("diffusion:",diffusion)
 cluster = 1
@@ -196,7 +196,7 @@ for index, event_num in enumerate(hits.event_id.unique()):
             temp_meta = GetTrackdf(df, Tracks, 100/pressure, 100/pressure, 100/pressure, pressure)
         elif (tr_opt == 2):
             temp_meta = GetTrackdf(df, Tracks, 200/pressure, 200/pressure, 200/pressure, pressure)
-        elif (tr_opt == 3)
+        elif (tr_opt == 3):
             temp_meta = GetTrackdf(df, Tracks, 300/pressure, 300/pressure, 300/pressure, pressure)
         elif (tr_opt == 4):
             temp_meta = GetTrackdf(df, Tracks, 400/pressure, 400/pressure, 400/pressure, pressure)
@@ -255,4 +255,5 @@ for index, evt in enumerate(df.event_id.unique()):
 
 limits_df = pd.DataFrame(all_limits)
 limits_df.to_json(f"{file_identify}_limits.jsonl", orient="records", lines=True)
+
 
