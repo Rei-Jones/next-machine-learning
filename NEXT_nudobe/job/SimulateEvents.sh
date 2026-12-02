@@ -32,18 +32,35 @@ INIT=custom.init.mac
 SEED=$(( (CLUSTER % 1000) * 1000 + JOBID ))
 echo "The seed is: ${SEED}"
 
-N_EVENTS=200
-echo "N_EVENTS: ${N_EVENTS}"
-EID=$((${N_EVENTS}*${JOBID} + ${N_EVENTS}))
-echo "The eid number is ${EID}"
-START_ID=$EID
 
 
 #edit config
 
 sed -i "s#.*random_seed.*#/nexus/random_seed ${SEED}#" ${CONFIG}
+
+if [ "$PRESSURE" == "1" ]; then
+    N_EVENTS=122
+    sed -i "s#.*gas_pressure.*#/Geometry/ATPC/gas_pressure 1. bar#" ${CONFIG}
+    sed -i "s#.*cube_size.*#/Geometry/ATPC/cube_size 6.182 m#" ${CONFIG}
+
+elif [ "$PRESSURE" == "5" ]; then
+    N_EVENTS=88
+    sed -i "s#.*gas_pressure.*#/Geometry/ATPC/gas_pressure 5. bar#" ${CONFIG}
+    sed -i "s#.*cube_size.*#/Geometry/ATPC/cube_size 3.615 m#" ${CONFIG}
+
+elif [ "$PRESSURE" == "10" ]; then
+    N_EVENTS=81
+    sed -i "s#.*gas_pressure.*#/Geometry/ATPC/gas_pressure 10. bar#" ${CONFIG}
+    sed -i "s#.*cube_size.*#/Geometry/ATPC/cube_size 2.870 m#" ${CONFIG}
+
+else
+    echo "Unsupported pressure: ${PRESSURE}"
+    exit 1
+fi
+
+echo "N_EVENTS: ${N_EVENTS}"
+EID=$((N_EVENTS*JOBID + N_EVENTS))
 sed -i "s#.*start_id.*#/nexus/persistency/start_id ${EID}#" ${CONFIG}
-sed -i "s#.*gas_pressure.*#/Geometry/ATPC/gas_pressure ${PRESSURE}#" ${CONFIG}
 
 cat ${INIT}
 cat ${CONFIG}
@@ -57,18 +74,18 @@ nexus -n ${N_EVENTS} ${INIT}
 
 python3 CompressEvents.py ${EVENT_TYPE}
 
-mv ${EVENT_TYPE}.h5 ${EVENT_TYPE}_nexus_${JOBID}_${CLUSTER}.h5
+mv ${EVENT_TYPE}.h5 ${EVENT_TYPE}_nexus_${PRESSURE}bar_${JOBID}_${CLUSTER}.h5
 
-python3 SmearEvents.py ${EVENT_TYPE}_nexus_${JOBID}_${CLUSTER}   1  5 ${PRESSURE} ${JOBID}
-python3 SmearEvents.py ${EVENT_TYPE}_nexus_${JOBID}_${CLUSTER} 1 0.1 ${PRESSURE} ${JOBID}
+python3 SmearEvents.py ${EVENT_TYPE}_nexus_${PRESSURE}bar_${JOBID}_${CLUSTER}   1  5 ${PRESSURE} ${JOBID}
+python3 SmearEvents.py ${EVENT_TYPE}_nexus_${PRESSURE}bar_${JOBID}_${CLUSTER} 1 0.1 ${PRESSURE} ${JOBID}
 
-python3 ProjectPlots_nodiff.py --input_file ${EVENT_TYPE}_nexus_${JOBID}_${CLUSTER}.h5 --pressure "$PRESSURE" --type "${EVENT_TYPE}"
-python3 ProjectPlots.py --input_file ${EVENT_TYPE}_5.0percent_smear_${JOBID}_${CLUSTER}.h5 --pressure "$PRESSURE" --diffusion "5.0percent"  --type "${EVENT_TYPE}"
-python3 ProjectPlots.py --input_file ${EVENT_TYPE}_0.1percent_smear_${JOBID}_${CLUSTER}.h5 --pressure "$PRESSURE" --diffusion "0.1percent"  --type "${EVENT_TYPE}"
+python3 ProjectPlots_nodiff.py --input_file ${EVENT_TYPE}_nexus_${PRESSURE}bar_${JOBID}_${CLUSTER}.h5 --pressure "$PRESSURE" --type "${EVENT_TYPE}"
+python3 ProjectPlots.py --input_file ${EVENT_TYPE}_5.0percent_smear_${PRESSURE}bar_${JOBID}_${CLUSTER}.h5 --pressure "$PRESSURE" --diffusion "5.0percent"  --type "${EVENT_TYPE}"
+python3 ProjectPlots.py --input_file ${EVENT_TYPE}_0.1percent_smear_${PRESSURE}bar_${JOBID}_${CLUSTER}.h5 --pressure "$PRESSURE" --diffusion "0.1percent"  --type "${EVENT_TYPE}"
 
-python3 get_event_data.py ${EVENT_TYPE}_nexus_${JOBID}_${CLUSTER}.h5 "events_full_range" $PRESSURE "nodiff" ${EVENT_TYPE}_${PRESSURE}_nodiff_limits.jsonl 2
-python3 get_event_data.py ${EVENT_TYPE}_5.0percent_smear_${JOBID}_${CLUSTER}.h5 "events_full_range" $PRESSURE "5.0percent" ${EVENT_TYPE}_${PRESSURE}_5.0percent_limits.jsonl 2
-python3 get_event_data.py ${EVENT_TYPE}_0.1percent_smear_${JOBID}_${CLUSTER}.h5 "events_full_range" $PRESSURE "0.1percent" ${EVENT_TYPE}_${PRESSURE}_0.1percent_limits.jsonl 2
+python3 get_event_data.py ${EVENT_TYPE}_nexus_${PRESSURE}bar_${JOBID}_${CLUSTER}.h5 "events_full_range" $PRESSURE "nodiff" ${EVENT_TYPE}_${PRESSURE}_nodiff_limits.jsonl 2
+python3 get_event_data.py ${EVENT_TYPE}_5.0percent_smear_${PRESSURE}bar_${JOBID}_${CLUSTER}.h5 "events_full_range" $PRESSURE "5.0percent" ${EVENT_TYPE}_${PRESSURE}_5.0percent_limits.jsonl 2
+python3 get_event_data.py ${EVENT_TYPE}_0.1percent_smear_${PRESSURE}bar_${JOBID}_${CLUSTER}.h5 "events_full_range" $PRESSURE "0.1percent" ${EVENT_TYPE}_${PRESSURE}_0.1percent_limits.jsonl 2
 
 ls -ltrh
 
