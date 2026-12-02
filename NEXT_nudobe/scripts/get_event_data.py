@@ -11,7 +11,7 @@ from TrackReconstruction_functions import *
 
 pd.options.mode.chained_assignment = None  # or 'warn' to re-enable
 
-# USAGE: python kinematics_reconstruction.py <infile> <model> <pressure> <diffusion> <axis_limits_file> <n_dir_hits>
+# USAGE: python get_event_data.py <infile> <model> <pressure> <diffusion> <axis_limits_file>
 # using: https://github.com/kvjmistry/NEXT_nudobe/blob/main/scripts/kinematics_reconstruction.py
 
 # Input file
@@ -20,7 +20,6 @@ model      = sys.argv[2]
 pressure = sys.argv[3]
 diffusion = sys.argv[4]
 axis_limits_file = sys.argv[5]
-n_dir_hits = int(sys.argv[6])
 file_out = f"{infile}_data.jsonl"
 pressure = int(pressure)
 
@@ -64,25 +63,6 @@ def get_vertex(part, eid):
 
     return x_vertex, y_vertex, z_vertex
 # ----------------------------------------
-def get_true_e_vectors(eid, part_df, vertex, particle_ids=[1,2]):
-    vertex = np.array(vertex, dtype=float)
-
-    directions=[]
-
-    for pid in particle_ids:
-        row = part_df[(part_df.event_id==eid) & (part_df.particle_id==pid)].iloc[0]
-
-        p = np.array([row.initial_momentum_x, row.initial_momentum_y, row.initial_momentum_z], dtype=float)
-
-        #unit dir
-        direction = p / np.linalg.norm(p)
-
-        directions.append(direction)
-
-    dir1, dir2 = directions[0], directions[1]
-
-    return dir1, dir2
-# ----------------------------------------
 # Function to smear the vertex position by a certain distance
 def add_smear(part_df, eid, smear):
     vertex = get_vertex(part_df, eid)
@@ -115,38 +95,25 @@ def costheta_fun(p1x,p1y,p1z,p2x,p2y,p2z):
     costheta = (p1x*p2x + p1y*p2y + p1z*p2z) / (p1*p2)
     return costheta
 # ----------------------------------------
-def TrackDir(Track, vertex, n_hits=1):
+def TrackDir(Track, vertex):
     # Convert values to an array
     track_arr = Track[['x', 'y', 'z']].to_numpy()
-
-    # Default / short-track behavior: direction from vertex to the first hit
-    if n_hits <= 1 or len(Track) < 2:
-        return track_arr[0] - vertex
-
-    # Multi-hit mode: fit a line through the first n_hits hits (+ vertex), reusing the same SVD-based fit used for the true-track directions.
-    direction = np.array(line_fit_fun(Track.iloc[:n_hits], vertex))
-
-    # SVD gives an axis with an arbitrary sign, orient it to point from the vertex toward the track, matching the single-hit convention above
-    single_hit_dir = track_arr[0] - vertex
-    if np.dot(direction, single_hit_dir) < 0:
-        direction = -direction
-
-    return direction
+    return track_arr[0] - vertex
 # ----------------------------------------
-def CalcTrackAngle(Track1, Track2, vertex, n_hits=1):
+def CalcTrackAngle(Track1, Track2, vertex):
 
     t1_delta = 0
     # t2_delta = 0
 
-    dir_track1 = TrackDir(Track1, vertex, n_hits)
-    dir_track2 = TrackDir(Track2, vertex, n_hits)
+    dir_track1 = TrackDir(Track1, vertex)
+    dir_track2 = TrackDir(Track2, vertex)
 
     cosine = costheta_fun(dir_track1[0], dir_track1[1], dir_track1[2], dir_track2[0], dir_track2[1], dir_track2[2])
 
     # Just check that first hit was not reco in the wrong direction for track 1
     if (cosine > 0.97 and len(Track1) > 1):
-        dir_track1 = TrackDir(Track1.iloc[1:2], vertex, n_hits)
-        dir_track2 = TrackDir(Track2, vertex, n_hits)
+        dir_track1 = TrackDir(Track1.iloc[1:2], vertex)
+        dir_track2 = TrackDir(Track2, vertex)
         cosine = costheta_fun(dir_track1[0], dir_track1[1], dir_track1[2], dir_track2[0], dir_track2[1], dir_track2[2])
 
         t1_delta = -Track1.iloc[1:2].energy.item()
@@ -154,8 +121,8 @@ def CalcTrackAngle(Track1, Track2, vertex, n_hits=1):
 
     # Just check that first hit was not reco in the wrong direction for track 2
     if (cosine > 0.97  and len(Track2) > 1):
-        dir_track1 = TrackDir(Track1, vertex, n_hits)
-        dir_track2 = TrackDir(Track2.iloc[1:2], vertex, n_hits)
+        dir_track1 = TrackDir(Track1, vertex)
+        dir_track2 = TrackDir(Track2.iloc[1:2], vertex)
         cosine = costheta_fun(dir_track1[0], dir_track1[1], dir_track1[2], dir_track2[0], dir_track2[1], dir_track2[2])
 
         t1_delta = Track2.iloc[1:2].energy.item()
@@ -450,7 +417,7 @@ def add_reco_hit_id_column_endtrack_seed_fun(vertex):
 
     return df_hits
 # ----------------------------------------
-def reco_quantities_fun(vertex, n_hits=1):
+def reco_quantities_fun(vertex):
     global df_hits
     T1_reco = -999
     costheta_reco = -999
@@ -482,132 +449,10 @@ def reco_quantities_fun(vertex, n_hits=1):
     if (len(df_e1reco_hits) == 0 or len(df_e2reco_hits) == 0):
         return -999,-999
 
-    costheta_reco, t1_delta, dir1, dir2 = CalcTrackAngle(df_e1reco_hits, df_e2reco_hits, vertex, n_hits)
+    costheta_reco, t1_delta, dir1, dir2 = CalcTrackAngle(df_e1reco_hits, df_e2reco_hits, vertex)
 
     return T1_reco+t1_delta, costheta_reco, dir1, dir2
 # ----------------------------------------
-def get_node_centers_df(hits_df, eid, pressure, diffusion):
-    #print(f"diffusion: {diffusion}")
-    #print(f"pressure: {pressure}")
-    data = hits_df[hits_df["event_id"] == int(eid)].copy()
-    if np.isnan(data.z.mean()) or data.z.empty:
-        print(f"Skipping event {eid} because hits are missing or invalid")
-        return pd.DataFrame()
-    #print(pressure, type(pressure))
-    #print(diffusion, type(diffusion))
-    Diff_smear, DL, DT, energy_threshold, diff_scale_factor, radius_sf, group_sf, Tortuosity_dist, voxel_size, det_size  = InitializeParams(pressure, diffusion)
-    data['z'] = data['z'] + det_size
-    # voxel_sf=1.1
-    # energy_threshold=0
-    # energy_threshold = 0.0004
-    """
-    print("Diffussion smear is: ",        Diff_smear,            "mm/sqrt(cm)")
-    print("Energy threshold is: ",        1000*energy_threshold, "keV")
-    print("diffision scale factor is: ",  diff_scale_factor)
-    print("Radius scale factor is: ",     radius_sf)
-    print("Hit grouping factor is: ",     group_sf)
-    print("Tortuosity distance scale is:", Tortuosity_dist)
-    print("The voxel size is:",           voxel_size)
-    print("The det_size is", det_size)
-    """
-    #print(f"diffusion: {diffusion}")
-    if (diffusion == "next1t"):
-        mean_sigma=6
-    elif (diffusion == "nodiff"):
-        #print(f"check diffusion: {diffusion}")
-        mean_sigma=10/np.sqrt(pressure)
-        #print(f"check mean sigma: {mean_sigma}")
-    else:
-        if data.z.mean() < 0:
-            print("skipping event, invalid data.z.mean()")
-            return None, None
-        mean_sigma = diff_scale_factor*Diff_smear*np.sqrt(0.1*data.z.mean())
-
-    # The expected diffusion is less than vox size so replace
-    if (mean_sigma < 1.5*voxel_size):
-        mean_sigma = 1.5*voxel_size
-
-    # Create the bins ----
-    xbw  = mean_sigma
-    xmin = -det_size - mean_sigma/2
-    xmax = det_size  + mean_sigma/2
-
-    ybw  = mean_sigma
-    ymin = -det_size - mean_sigma/2
-    ymax = det_size  + mean_sigma/2
-
-    # This shifts the z pos of the events so 0 is at anode
-    # can set this to zero
-    #z_shift = det_size
-    z_shift = 0
-
-    zbw=mean_sigma
-    zmin=-det_size + z_shift - mean_sigma/2
-    zmax=det_size + z_shift + mean_sigma/2
-
-    # bins for x, y, z
-    xbins = np.arange(xmin, xmax+xbw, xbw)
-    ybins = np.arange(ymin, ymax+ybw, ybw)
-    zbins = np.arange(zmin, zmax+zbw, zbw)
-
-    # center bins for x, y, z
-    xbin_c = xbins[:-1] + xbw / 2
-    ybin_c = ybins[:-1] + ybw / 2
-    zbin_c = zbins[:-1] + zbw / 2
-
-    # If there are overlapping voxels, merge them. Otherwise the energy gets messed up
-    data = (data.groupby(["event_id", "x", "y", "z"], as_index=False)["energy"].sum())
-    # then sort it based on the x,y,z
-    data = data.sort_values(by=['x', "y", "z"]).reset_index(drop=True)
-    """
-    print(f"xmin: {xmin}, xmax: {xmax}, xbw: {xbw}")
-    print(f"ymin: {ymin}, ymax: {ymax}, ybw: {ybw}")
-    print(f"zmin: {zmin}, zmax: {zmax}, zbw: {zbw}")
-
-    print(f"data x range: {data['x'].min()} to {data['x'].max()}")
-    print(f"data y range: {data['y'].min()} to {data['y'].max()}")
-    print(f"data z range: {data['z'].min()} to {data['z'].max()}")
-    """
-    # Apply grouping
-    data_copy = data.copy()
-    #df_merged = CutandRedistibuteEnergy(data_copy, energy_threshold)
-
-
-
-    if diffusion == "next1t":
-        mean_sigma_group = 10
-    elif (diffusion == "nodiff"):
-        #print(f"diffusion: {diffusion}")
-        mean_sigma_group=15
-    else:
-        mean_sigma_group = group_sf*Diff_smear*np.sqrt(0.1*data.z.mean())
-
-    if (mean_sigma_group < voxel_size/2.0):
-        mean_sigma_group = voxel_size/2.0
-        """
-    print("Mean sigma group", mean_sigma_group)
-    print("Number of hits:", len(data))
-    print("Mean z:", data.z.mean(), " diffusion = ", mean_sigma)
-    print("Mean Sigma: ", mean_sigma)
-    """
-    #print("Mean sigma group:", mean_sigma_group)
-
-
-    df_merged = GroupHits(data_copy, mean_sigma_group)
-    # Apply clustering
-    node_centers_df = []
-    energy_gid_dict = {}
-    for gid in sorted(df_merged.group_id.unique()):
-        temp_df = df_merged[df_merged.group_id == gid]
-        energy_sum = temp_df["energy"].sum()
-        energy_gid_dict[gid] = energy_sum
-        temp_df.reset_index(drop=True, inplace=True)
-        node_centers_df.append(Cluster(temp_df, diff_scale_factor, Diff_smear, DL, DT, voxel_size))
-    max_energy_gid = max(energy_gid_dict, key=energy_gid_dict.get)
-    node_centers_df = pd.concat(node_centers_df, ignore_index=True)
-    node_centers_df = node_centers_df[node_centers_df.group_id == max_energy_gid]
-    return node_centers_df
-    # ----------------------------------------
 def convert_np_types(obj):
     if isinstance(obj, (np.float32, np.float64)):
         return float(obj)
@@ -618,105 +463,99 @@ def convert_np_types(obj):
     raise TypeError(f"Object of type {type(obj)} is not JSON serializable")
 # ----------------------------------------
 # ----------------------------------------
-file_out = infile[:-3]
-file_out = f"{file_out}_{n_dir_hits}.jsonl"
+dict_out = {}
+for index, evt_id in enumerate(event_ids):
+    
+    print("On Event:", index, evt_id)
+    event_dict = {}
 
-# Write results incrementally (one line per event, flushed immediately) so
-# that a crash partway through still leaves a partial .jsonl on disk instead
-# of losing everything.
-with open(file_out, "w") as f_out:
-    for index, evt_id in enumerate(event_ids):
+    # Only particles and hits from event_id = evt_id, to deal one event at the time
+    df_particles = df_particles_allevts[df_particles_allevts.event_id == evt_id]
+    df_hits = df_hits_allevts[df_hits_allevts.event_id == evt_id]
 
-        print("On Event:", index, evt_id)
-        event_dict = {}
+    # Step 1: Generator-level $T_1$ and $\cos\theta$
+    T1_gen, costheta_gen = gen_quantities_fun()
 
-        # Only particles and hits from event_id = evt_id, to deal one event at the time
-        df_particles = df_particles_allevts[df_particles_allevts.event_id == evt_id]
-        df_hits = df_hits_allevts[df_hits_allevts.event_id == evt_id]
+    # Step 2: Truth-level $T_1$ and $\cos\theta$
+    if ("nexus" not in infile):
+        T1_true, costheta_true = 0,0
+    else:
+        df_hits = add_global_hit_id_column_fun()
+        df_hits = add_distance_column_fun(df_hits, get_vertex(df_particles, evt_id))
+        df_hits = add_ancestor_id_column_fun()
+        vertex0 = get_vertex(df_particles, evt_id)
+        T1_true, costheta_true = true_quantities_fun(vertex0)
 
-        # Step 1: Generator-level $T_1$ and $\cos\theta$
-        T1_gen, costheta_gen = gen_quantities_fun()
+    event_dict["T1_gen"] = T1_gen
+    event_dict["T1_true"] = T1_true
+    event_dict["costheta_gen"] = costheta_gen
+    event_dict["costheta_true"] = costheta_true
 
-        # Step 2: Truth-level $T_1$ and $\cos\theta$
-        if ("nexus" not in infile):
-            T1_true, costheta_true = 0, 0
-            dir1_true, dir2_true = 0, 0
+    z_shift = get_zshift(1)
 
-        else:
-            df_hits = add_global_hit_id_column_fun()
-            df_hits = add_distance_column_fun(df_hits, get_vertex(df_particles, evt_id))
-            df_hits = add_ancestor_id_column_fun()
-            vertex0 = get_vertex(df_particles, evt_id)
-            T1_true, costheta_true = true_quantities_fun(vertex0)
-            dir1_true, dir2_true = get_true_e_vectors(evt_id, df_particles, vertex0, particle_ids=[1,2])  # fixed eid -> evt_id
+    if "nexus" not in infile:
+        hits_in = df_hits[df_hits.z >= 0]
+        
+        if len(hits_in) < len(df_hits):
+            print("Negative z-values in dataframe, masking the negative z hits!!")
+            
+        hits_in = hits_in.groupby(["event_id", "x", "y", "z"], as_index=False)["energy"].sum()
+        df_hits_full = RunClustering(hits_in, pressure, diffusion)
+        
+        if df_hits_full.empty:
+            print("Clustering failed, skipping event", evt_id)
+            dict_out[evt_id] = event_dict   # keep the gen/true quantities
+            continue
+            
+        df_hits_full["z"] = df_hits_full["z"] - z_shift
+    
+    else: df_hits_full = df_hits
+        
+    # Iterate over different vertex smear distances
+    for smear in [0,1,2,3,4,5]:
+        df_hits = df_hits_full.copy()
+        vertex = get_vertex(df_particles, evt_id)
 
-        event_dict["T1_gen"] = T1_gen
-        event_dict["T1_true"] = T1_true
-        event_dict["costheta_gen"] = costheta_gen
-        event_dict["costheta_true"] = costheta_true
-        event_dict["dir1_true"] = dir1_true
-        event_dict["dir2_true"] = dir2_true
+        if smear != 0:
+            vertex = add_smear(df_particles, evt_id, smear)
 
-        z_shift = get_zshift(pressure)
+        df_hits = add_distance_column_fun(df_hits, vertex)
 
-        df_hits_full = get_node_centers_df(df_hits_allevts, evt_id, pressure, diffusion)
-        df_hits_full["z"] = df_hits_full["z"]-z_shift
+        vertex_index = df_hits['distance'].idxmin()
+
+        E_vertex = df_hits.loc[vertex_index, 'energy']
+
         if "nexus" not in infile:
-            df_hits_full["z"] = df_hits_full["z"]-z_shift
-        # Iterate over different vertex smear distances
-
-        for smear in [0,1,2,3,4,5]:
-            df_hits = df_hits_full.copy()
-            vertex = get_vertex(df_particles, evt_id)
-
-            if smear != 0:
-                vertex = add_smear(df_particles, evt_id, smear)
-
-            # Only fit a line through the first n_dir_hits hits (instead of using
-            # just the first hit) for nexus files, and only once the vertex
-            # has actually been smeared
-            n_hits_use = n_dir_hits if (smear != 0 and "nexus" in infile) else 1
-
-            df_hits = add_distance_column_fun(df_hits, vertex)
-
-            vertex_index = df_hits['distance'].idxmin()
-
-            E_vertex = df_hits.loc[vertex_index, 'energy']
-
+    
             # Drop the closest node to the vertex only if nexus is not in the filename
-
+            
             df_hits = df_hits.drop(vertex_index) # Remove it
             df_hits = df_hits.reset_index(drop=True)
 
-            nhits = len(df_hits)
-            df_hits = add_global_hit_id_column_fun()
+        nhits = len(df_hits)
+        df_hits = add_global_hit_id_column_fun()
 
-            # Step 3: Reco-level $T_1$ and $\cos\theta$
-            if (reco_seed_method == 'vertex_seed'):
-                df_hits = add_reco_hit_id_column_vertex_seed_fun(vertex)
-            elif (reco_seed_method == 'endtrack_seed'):
-                df_hits = add_reco_hit_id_column_endtrack_seed_fun(vertex)
-            else:
-                raise SystemExit('Unrecognized reco seed method, stop executing!')
-            T1_reco, costheta_reco, dir1, dir2 = reco_quantities_fun(vertex, n_hits_use)
+        # Step 3: Reco-level $T_1$ and $\cos\theta$
+        if (reco_seed_method == 'vertex_seed'):
+            df_hits = add_reco_hit_id_column_vertex_seed_fun(vertex)
+        elif (reco_seed_method == 'endtrack_seed'):
+            df_hits = add_reco_hit_id_column_endtrack_seed_fun(vertex)
+        else:
+            raise SystemExit('Unrecognized reco seed method, stop executing!')
+        T1_reco, costheta_reco, dir1, dir2 = reco_quantities_fun(vertex)
 
-            # Add split vertex energy to T1
-            if ("nexus" not in infile):
-                T1_reco = T1_reco + E_vertex/2.0
+        # Add split vertex energy to T1
+        if ("nexus" not in infile):
+            T1_reco = T1_reco + E_vertex/2.0
 
-            if smear != 0:
-                event_dict[f"costheta_{smear}mm"] = costheta_reco
-                event_dict[f"T1_{smear}mm"] = T1_reco
-                event_dict[f"vertex_{smear}mm"] = vertex
-                event_dict[f"dir1_{smear}mm"] = dir1
-                event_dict[f"dir2_{smear}mm"] = dir2
-            else:
-                event_dict["costheta_reco"] = costheta_reco
-                event_dict["T1_reco"] = T1_reco
-                event_dict["vertex_true"] = vertex
-
-                event_dict["dir1_reco"] = dir1
-                event_dict["dir2_reco"] = dir2
+        if smear != 0:
+            event_dict[f"costheta_{smear}mm"] = costheta_reco
+            event_dict[f"T1_{smear}mm"] = T1_reco
+            event_dict[f"vertex_{smear}mm"] = vertex
+        else:
+            event_dict["costheta_reco"] = costheta_reco
+            event_dict["T1_reco"] = T1_reco
+            event_dict["vertex_true"] = vertex
 
         match = axis_limits_df[axis_limits_df["event_id"] == evt_id]
         if not match.empty:
@@ -724,12 +563,18 @@ with open(file_out, "w") as f_out:
         else:
             event_dict["axis_limits"] = None
 
-        # Create a flat dict including file and event info, and write it out
-        # immediately rather than waiting until every event has finished
+    dict_out[evt_id] = event_dict
+
+
+file_out = infile[:-3]
+file_out = f"{file_out}_dropped_data.jsonl"
+
+with open(file_out, "w") as f:
+    for event_id, event_data in dict_out.items():
+            # Create a flat dict including file and event info
         line_data = {
             "file": infile,
-            "event_id": evt_id,
-            **event_dict
+            "event_id": event_id,
+            **event_data
         }
-        f_out.write(json.dumps(line_data, default=convert_np_types) + "\n")
-        f_out.flush()
+        f.write(json.dumps(line_data, default=convert_np_types) + "\n")
